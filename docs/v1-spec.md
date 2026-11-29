@@ -547,7 +547,7 @@ The Fabric documentation at `docs.fabricmc.net` is versioned per Minecraft relea
 
 ## Relationship to Web App
 
-The mod is a **companion**, not a replacement. The web app remains the full-featured planning surface (plan view, production paths, roadmap, idea hub). The mod is the execute-view-in-the-game — it covers the "I'm playing Minecraft and want to track my progress" workflow without alt-tabbing or picking up a phone.
+The mod is a **companion**, not a replacement. The web app remains the full-featured planning surface (plan view, production paths, roadmap, Designs). The mod is the execute-view-in-the-game — it covers the "I'm playing Minecraft and want to track my progress" workflow without alt-tabbing or picking up a phone.
 
 Resource counts on the web update in near-real-time when the mod is syncing. Manual web counter edits are still possible and respected. The `source` field on resource counts lets both surfaces coexist without confusion.
 
