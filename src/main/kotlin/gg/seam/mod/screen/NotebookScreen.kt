@@ -1,5 +1,6 @@
 package gg.seam.mod.screen
 
+import gg.seam.mod.api.CARRIED_IN_ENDER_CHEST
 import gg.seam.mod.api.ContainerTagDto
 import gg.seam.mod.api.ProjectDto
 import gg.seam.mod.api.ResourceDto
@@ -565,8 +566,12 @@ class NotebookScreen(private var projectIndex: Int = 0) : Screen(Text.literal("S
         val (state, colour) = when (container.state) {
             "ok" -> "seen ${container.lastSeenAt.shortTime()}" to SeamPalette.MUTED
             "missing" -> "gone" to SeamPalette.RED
-            // Not a warning: the stock still counts. The name is for whoever is looking for it.
-            "in_transit" -> "with ${container.carriedBy?.name ?: "a player"}" to SeamPalette.MUTED
+            // Not a warning: the stock still counts. The name is for whoever is looking for it, and
+            // an ender chest is said as one: the player has to fetch it, not hand it over (MCO-628).
+            "in_transit" -> when (container.carriedIn) {
+                CARRIED_IN_ENDER_CHEST -> "in ${container.carriedBy?.name?.let { "$it's" } ?: "an"} ender chest"
+                else -> "with ${container.carriedBy?.name ?: "a player"}"
+            } to SeamPalette.MUTED
             else -> "never read" to SeamPalette.LAPIS
         }
 

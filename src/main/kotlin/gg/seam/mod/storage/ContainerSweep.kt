@@ -24,7 +24,9 @@ object ContainerSweep {
 
     /**
      * What one container looked like when the sweep reached it. [carrier] is set only for
-     * [STATE_IN_TRANSIT] — see [CarriedShulkers]. [movedTo] is set only for [STATE_OK], on a
+     * [STATE_IN_TRANSIT] — see [CarriedShulkers] — and [inEnderChest] says the box is in that
+     * player's ender chest rather than on them. It is part of the reading, so moving a box between
+     * the two is a change the push sends. [movedTo] is set only for [STATE_OK], on a
      * tagged shulker box read where it was set down rather than at its tagged position (MCO-630).
      */
     data class Reading(
@@ -33,6 +35,7 @@ object ContainerSweep {
         val counts: Map<String, Long>,
         val carrier: Carrier? = null,
         val movedTo: Placement? = null,
+        val inEnderChest: Boolean = false,
     )
 
     const val STATE_OK = "ok"

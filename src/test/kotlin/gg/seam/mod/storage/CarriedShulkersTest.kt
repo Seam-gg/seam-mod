@@ -35,6 +35,19 @@ class CarriedShulkersTest {
     }
 
     @Test
+    fun `a box in the carrier's ender chest still counts, and says it is there rather than on them`() {
+        val reading = resolve(
+            position = ContainerSweep.Reading(1, ContainerSweep.STATE_MISSING, emptyMap()),
+            sighting = sighting(CarriedBox(1, even, mapOf(iron to 12L, dirt to 64L), inEnderChest = true)),
+        )
+
+        assertEquals(
+            ContainerSweep.Reading(1, ContainerSweep.STATE_IN_TRANSIT, mapOf(iron to 12L), even, inEnderChest = true),
+            reading,
+        )
+    }
+
+    @Test
     fun `a carried box counts even though its tagged position is in an unloaded chunk`() {
         // The usual case, not an edge one: the carrier has walked away from the storage area, so
         // the position reads as nothing at all.

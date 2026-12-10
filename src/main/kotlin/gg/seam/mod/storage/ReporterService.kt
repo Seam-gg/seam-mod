@@ -1,6 +1,7 @@
 package gg.seam.mod.storage
 
 import gg.seam.mod.api.ApiResult
+import gg.seam.mod.api.CARRIED_IN_ENDER_CHEST
 import gg.seam.mod.api.CarrierDto
 import gg.seam.mod.api.PositionDto
 import gg.seam.mod.api.describe
@@ -395,6 +396,7 @@ class ReporterService(
                     seenAt = instant.toString(),
                     items = reading.counts.map { ReportedItemDto(it.key, it.value) },
                     carriedBy = reading.carrier?.let { CarrierDto(it.uuid, it.name) },
+                    carriedIn = if (reading.inEnderChest) CARRIED_IN_ENDER_CHEST else null,
                     movedTo = reading.movedTo?.let { PositionDto(it.dimension, it.x, it.y, it.z) },
                 )
             },
