@@ -58,6 +58,12 @@ Built by **MCO-534** (packaging), **MCO-260** (the sweep) and **MCO-535** (the p
   against a local webapp before the jar goes near a real server — **`docs/testing-the-reporter.md`**
   is the walkthrough. Tags come from the in-game gesture (§ Tagging) or, scripted and in bulk, from
   `scripts/seam-tag.sh`.
+- **Anything that needs a player can be tested without a client.** Carpet's fake players (`/player
+  Bob spawn`) are real server players: the reporter's inventory scan sees them, and their block use
+  fires the same callbacks as a person's. Carrying, logging off and placing a box are all console
+  commands. The jar goes in the gitignored `run/mods/`, never in the build; the recipe and its traps
+  (an empty server stops ticking, a respawned bot comes back in creative) are in
+  `docs/testing-the-reporter.md` § Carpet bots.
 - **One sweep pass per `sweep_seconds`, and the push happens when the pass ends.** Not a read every
   tick — that burns ticks producing readings nobody sends — and not a push on its own timer, which
   would carry a mix of readings minutes apart. A changed tag list starts a pass immediately, so a
@@ -147,6 +153,16 @@ Built by **MCO-534** (packaging), **MCO-260** (the sweep) and **MCO-535** (the p
   `missing`. That is the whole of player-inventory counting: **tagged shulker boxes only, and not
   the ender chest.** The carrier comes back from the webapp's tag list, so a restart does not
   mistake "logged off" for "lost it".
+- **A stamped box set down somewhere new takes its tag with it** (MCO-630). A placed block entity
+  keeps the `custom_data` stamp (verified live), so the box stays recognisable. A server-side
+  `UseBlockCallback` notes where vanilla will put it (`ItemPlacementContext`). The next tick checks
+  that a box with that stamp is standing there, and the reporter reads it there, sending `moved_to`
+  until the webapp accepts. **An accepted move becomes the tag's position here at once.** Waiting for
+  the next tag pull would let the next pass read the old, empty position and report the box
+  `missing`, undoing the move. A move onto another tag's position is refused: the webapp writes the
+  box `missing` and the reporter stops sending it. The box then counts under the tag whose position it
+  stands on, because a tag reads whatever container is at its position. A dispenser-placed box is not
+  followed.
 - **HTTP = JDK `java.net.http.HttpClient`** (no ktor). **JSON = kotlinx-serialization** (provided by FLK
   at runtime — `compileOnly`, never bundle). Marshal results back to the client thread with
   `MinecraftClient.getInstance().execute { }` — on the **client half only**. Server-half code has no

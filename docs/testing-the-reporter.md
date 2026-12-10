@@ -152,3 +152,80 @@ SEAM_SMOKE_TOKEN=<reporter token> \
 SEAM_SMOKE_WORLD_ID=1 \
 ./gradlew test --tests '*ReporterAgainstRealWebappTest*'
 ```
+
+## Players without a client: Carpet bots
+
+Anything that needs a player — a shulker box carried, its carrier logging off, a box set down
+somewhere new (MCO-548, MCO-630) — can be driven from the server console with
+[Carpet](https://modrinth.com/mod/carpet)'s fake players, with no game client at all. A fake player
+is a real `ServerPlayerEntity`: it is in the player list the reporter scans, it picks items up, and
+its block use goes through the same server code as a person's, so `UseBlockCallback` and the loot
+table fire for it exactly as they would for you. *(First used 2026-12-10, to run MCO-548's and
+MCO-630's acceptance criteria end to end.)*
+
+It is a **test-time dependency only**. It goes in `run/mods/`, which is gitignored, never in
+`build.gradle.kts`:
+
+```bash
+# Carpet for 1.21.11; check the hash against Modrinth's before running it
+curl -sSfL -o run/mods/fabric-carpet-1.21.11-1.4.194.jar \
+  "https://cdn.modrinth.com/data/TQTTVgYE/versions/HzPcczDK/fabric-carpet-1.21.11-1.4.194%2Bv251223.jar"
+echo "$(curl -s https://api.modrinth.com/v2/version/HzPcczDK | jq -r '.files[0].hashes.sha512')  run/mods/fabric-carpet-1.21.11-1.4.194.jar" | sha512sum -c -
+```
+
+Leave `online-mode=true`: Carpet spawns offline-profile bots on an online server by default.
+
+**Two `run/server.properties` settings, or the test silently does nothing:**
+
+- `pause-when-empty-seconds=-1`. A 1.21.2+ server stops ticking 60 s after the last player leaves,
+  and the reporter ticks with it — so a test that logs its only bot off, or never had one, looks
+  exactly like a reporter that stopped working. (Harmless in production: with nobody online, nothing
+  can change.)
+- A flat world (`level-type=minecraft\:flat`, and a fresh `level-name` so your real test world is
+  untouched) keeps coordinates predictable: the surface is y = -61, so you stand at -60.
+
+**A console you can script.** `runServer` reads commands from stdin, so feed it from a file and
+append to that file — no RCON needed:
+
+```bash
+: > /tmp/console.in
+tail -n0 -f /tmp/console.in | ./gradlew runServer --console=plain > /tmp/server.log 2>&1 &
+echo "seam connect <world_id> <token>" >> /tmp/console.in
+```
+
+### The recipe
+
+```
+difficulty peaceful            # a survival bot left alone at night gets killed by a zombie
+time set day
+forceload add 0 0 32 32        # keep the test area loaded with nobody near it
+player Bob spawn at 2.5 -60 2.5 facing 0 0 in minecraft:overworld in survival
+```
+
+| To… | Console |
+|---|---|
+| Fill a tagged container | `setblock 0 -59 0 minecraft:shulker_box` then `item replace block 0 -59 0 container.0 with minecraft:stone 20` |
+| Break a block **through the loot table** (the stamp is added here) | `setblock 0 -59 0 air destroy` |
+| Let the bot pick the drop up | `execute as @e[type=item] run data get entity @s Pos`, then `tp Bob <that x y z>` — the pickup range is about a block, and the drop is thrown |
+| Hand the bot a stamped box directly | `item replace entity Bob hotbar.0 with minecraft:shulker_box[minecraft:container=[{slot:0,item:{id:"minecraft:stone",count:20}}],minecraft:custom_data={seam_notebook:{tag_id:1L}}]` |
+| Place what is in its hand | `player Bob look at 3.5 -60 4.5` (the top face of the block under the target) then `player Bob use once`. Reach is about 4.5 blocks; `tp` it closer first |
+| Log it off | `player Bob kill` — a disconnect, not a death: the inventory is saved, nothing drops |
+| Bring it back | `player Bob spawn … in survival` — the inventory comes back with it |
+| Lose the box while online | `clear Bob minecraft:shulker_box` |
+| Inspect | `data get entity Bob Inventory`, `data get block 3 -60 4` |
+
+**Respawn the bot with `in survival` every time.** A bare `player Bob spawn` brought it back in
+creative, where placing a block does not use up the item. The bot then held a copy of a box that was
+also standing in the world, and that looks like a duplication bug in the mod. It isn't one.
+
+A **dispenser** places a shulker box through the same `BlockItem.place` as a player, so it is a
+player-free way to check what placing does to a block entity — that is how the stamp was first
+seen to survive placement.
+
+Watch it from the webapp side with `scripts/seam-tag.sh tags <world>` and `storage <world>`, or on
+the project page: a carried box shows as "Bob is carrying 1 tagged shulker box".
+
+### Still needs a real client
+
+The HUD is client-side, so a bot cannot show it. Neither can a bot show what a person playing would
+notice. Before a release, run the same steps once by hand in a real client.
