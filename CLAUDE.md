@@ -148,11 +148,16 @@ Built by **MCO-534** (packaging), **MCO-260** (the sweep) and **MCO-535** (the p
   zeroing it was wrong at exactly the moment someone was watching the count. `ShulkerStamp` stamps
   the tag id onto the box **as it drops** (`LootTableEvents.MODIFY_DROPS`; the vanilla loot table
   would drop a stamp put on the placed block), and each pass looks for stamped boxes in online
-  players' inventories. `CarriedShulkers` is the rule: carrier offline → say nothing, since an
-  offline inventory cannot change any more than an unloaded chunk can; carrier online without it →
-  `missing`. That is the whole of player-inventory counting: **tagged shulker boxes only, and not
-  the ender chest.** The carrier comes back from the webapp's tag list, so a restart does not
-  mistake "logged off" for "lost it".
+  players' inventories **and ender chests**. `CarriedShulkers` is the rule: carrier offline → say
+  nothing, since an offline inventory or ender chest cannot change any more than an unloaded chunk
+  can; carrier online without it → `missing`. That is the whole of player-inventory counting:
+  **tagged shulker boxes only.** A box in an ender chest is `in_transit` with `carried_in:
+  "ender_chest"`, so the webapp and the notebook say "in Even's ender chest" rather than "with
+  Even" (MCO-628): only that player can reach it, but it is real stock on its way to the build.
+  The carrier comes back from the webapp's tag list, so a restart does not mistake "logged off" for
+  "lost it".
+  *(Said "tagged shulker boxes only, and not the ender chest" until 2026-12-10, when Even decided an
+  ender chest counts.)*
 - **A stamped box set down somewhere new takes its tag with it** (MCO-630). A placed block entity
   keeps the `custom_data` stamp (verified live), so the box stays recognisable. A server-side
   `UseBlockCallback` notes where vanilla will put it (`ItemPlacementContext`). The next tick checks

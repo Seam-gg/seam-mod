@@ -143,7 +143,7 @@ data class TaskUpdateRequest(
  * sweep dedupes on it so a joined chest is not counted twice. [lastSeenAt] and [state] are written
  * only by the server half: `unreadable` until a sweep has read the position, then `ok`, or
  * `missing` once the block is gone, or `in_transit` while a tagged shulker box is on a player —
- * who [carriedBy] names. Timestamps are ISO-8601 instants, kept as strings because the mod only
+ * who [carriedBy] names — or in their ender chest, when [carriedIn] is `ender_chest`. Timestamps are ISO-8601 instants, kept as strings because the mod only
  * displays them.
  */
 @Serializable
@@ -161,6 +161,7 @@ data class ContainerTagDto(
     @SerialName("last_seen_at") val lastSeenAt: String? = null,
     @SerialName("state") val state: String = "unreadable",
     @SerialName("carried_by") val carriedBy: CarrierDto? = null,
+    @SerialName("carried_in") val carriedIn: String? = null,
 )
 
 /**
@@ -266,7 +267,9 @@ data class ReportedItemDto(
  * [state] is `ok`, `unreadable` (the chunk has not been loaded since tagging), `missing` (the
  * block is gone) or `in_transit` (a tagged shulker box a player picked up, its contents travelling
  * with it). `ok` and `in_transit` carry [items] and count; the other two mean "do not count this",
- * and the webapp drops whatever it held. [carriedBy] is set only for `in_transit`.
+ * and the webapp drops whatever it held. [carriedBy] is set only for `in_transit`, and
+ * [carriedIn] only when that box is in the carrier's ender chest (`ender_chest`) rather than on
+ * them; absent means on them.
  */
 @Serializable
 data class ReportedContainerDto(
@@ -275,8 +278,12 @@ data class ReportedContainerDto(
     @SerialName("seen_at") val seenAt: String,
     @SerialName("items") val items: List<ReportedItemDto> = emptyList(),
     @SerialName("carried_by") val carriedBy: CarrierDto? = null,
+    @SerialName("carried_in") val carriedIn: String? = null,
     @SerialName("moved_to") val movedTo: PositionDto? = null,
 )
+
+/** [ReportedContainerDto.carriedIn] for a tagged shulker box in its carrier's ender chest. */
+const val CARRIED_IN_ENDER_CHEST = "ender_chest"
 
 /**
  * Where a tagged shulker box was set down and read, when that is not its tagged position

@@ -211,7 +211,9 @@ player Bob spawn at 2.5 -60 2.5 facing 0 0 in minecraft:overworld in survival
 | Place what is in its hand | `player Bob look at 3.5 -60 4.5` (the top face of the block under the target) then `player Bob use once`. Reach is about 4.5 blocks; `tp` it closer first |
 | Log it off | `player Bob kill` — a disconnect, not a death: the inventory is saved, nothing drops |
 | Bring it back | `player Bob spawn … in survival` — the inventory comes back with it |
-| Lose the box while online | `clear Bob minecraft:shulker_box` |
+| Put a stamped box in its ender chest | `item replace entity Bob enderchest.0 with minecraft:shulker_box[minecraft:container=[{slot:0,item:{id:"minecraft:stone",count:20}}],minecraft:custom_data={seam_notebook:{tag_id:1L}}]` |
+| Take it back out of the ender chest | `item replace entity Bob enderchest.0 with air` |
+| Lose the box while online | `clear Bob minecraft:shulker_box` (the ender chest is not cleared by this) |
 | Inspect | `data get entity Bob Inventory`, `data get block 3 -60 4` |
 
 **Respawn the bot with `in survival` every time.** A bare `player Bob spawn` brought it back in
@@ -223,7 +225,8 @@ player-free way to check what placing does to a block entity — that is how the
 seen to survive placement.
 
 Watch it from the webapp side with `scripts/seam-tag.sh tags <world>` and `storage <world>`, or on
-the project page: a carried box shows as "Bob is carrying 1 tagged shulker box".
+the project page: a carried box shows as "Bob is carrying 1 tagged shulker box", and one in the ender
+chest as "1 tagged shulker box is in Bob's ender chest".
 
 ### Still needs a real client
 

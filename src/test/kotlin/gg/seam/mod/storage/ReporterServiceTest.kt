@@ -296,6 +296,64 @@ class ReporterServiceTest {
         service.tickUntil("the missing report") { pushes.any { it.contains("\"missing\"") } }
     }
 
+    // ── In the carrier's ender chest (MCO-628) ─────────────────────────────────
+
+    private fun inEnderChest(count: Long = 12L) =
+        Sighting(setOf(even.uuid), mapOf(1L to CarriedBox(1, even, mapOf("minecraft:iron_ingot" to count), inEnderChest = true)))
+
+    @Test
+    fun `a box in the carrier's ender chest is pushed as in transit, and says it is in the ender chest`() {
+        tagsBody = tagsResponse(tag(1, kind = ContainerKind.SHULKER_BOX))
+        sighting = inEnderChest()
+
+        service().tickUntil("the in_transit report") { pushes.any { it.contains("\"in_transit\"") } }
+
+        val body = pushes.first { it.contains("\"in_transit\"") }
+        assertTrue(body.contains("\"count\":12"), "the stored contents were not pushed: $body")
+        assertTrue(body.contains("\"carried_by\":{\"uuid\":\"uuid-even\",\"name\":\"Even\"}"), body)
+        assertTrue(body.contains("\"carried_in\":\"ender_chest\""), body)
+    }
+
+    @Test
+    fun `moving a box from the hotbar into the ender chest is pushed, though nothing in it changed`() {
+        tagsBody = tagsResponse(tag(1, kind = ContainerKind.SHULKER_BOX))
+        sighting = Sighting(setOf(even.uuid), mapOf(1L to CarriedBox(1, even, mapOf("minecraft:iron_ingot" to 12L))))
+        val service = service()
+        service.tickUntil("the in_transit report") { pushes.any { it.contains("\"in_transit\"") } }
+        assertTrue(pushes.none { it.contains("\"carried_in\":\"ender_chest\"") })
+
+        // Same box, same contents, same player: only where it is differs, and that is what the
+        // label tells whoever is looking for the stock.
+        sighting = inEnderChest()
+        clock = clock.plus(Duration.ofSeconds(31))
+        service.tickUntil("the ender chest report") { pushes.any { it.contains("\"carried_in\":\"ender_chest\"") } }
+
+        // And back out again: on the player, so the push stops saying ender chest.
+        val before = pushes.size
+        sighting = Sighting(setOf(even.uuid), mapOf(1L to CarriedBox(1, even, mapOf("minecraft:iron_ingot" to 12L))))
+        clock = clock.plus(Duration.ofSeconds(31))
+        service.tickUntil("the on-player report") {
+            pushes.drop(before).any { it.contains("\"in_transit\"") && !it.contains("\"carried_in\":\"ender_chest\"") }
+        }
+    }
+
+    @Test
+    fun `a box in an offline player's ender chest is left alone, like one on them`() {
+        tagsBody = tagsResponse(tag(1, kind = ContainerKind.SHULKER_BOX))
+        readings[1] = ContainerSweep.Reading(1, ContainerSweep.STATE_MISSING, emptyMap())
+        sighting = inEnderChest()
+        val service = service()
+        service.tickUntil("the in_transit report") { pushes.any { it.contains("\"in_transit\"") } }
+
+        // Logged off: their ender chest is out of reach of the scan, and out of reach of change.
+        sighting = Sighting(online = emptySet(), boxes = emptyMap())
+        val before = pushes.size
+        clock = clock.plus(Duration.ofSeconds(31))
+        service.tickUntil("a push after it") { pushes.size > before }
+
+        assertTrue(pushes.none { it.contains("\"missing\"") }, "an offline player's ender chest went missing: $pushes")
+    }
+
     // ── A box set down somewhere new takes its tag along (MCO-630) ─────────────
 
     private val nether = Placement("minecraft:the_nether", 5, 70, -3)

@@ -70,10 +70,11 @@ object ShulkerStamp {
 
     /**
      * Every online player, and every stamped box on one of them — main inventory, armour and off
-     * hand, plus whatever is on the cursor, since a box being moved between slots is still carried.
+     * hand, plus whatever is on the cursor, since a box being moved between slots is still carried —
+     * and in their ender chest, which [CarriedShulkers] explains (MCO-628).
      *
-     * **Not the ender chest**, deliberately: it is per-player storage, which the shared count leaves
-     * out. Two copies of one stamp (a creative pick-block) count once; the first found wins, and
+     * The ender chest is read last, so a box on the player wins over a copy of its stamp in there.
+     * Two copies of one stamp (a creative pick-block) count once; the first found wins, and
      * [CarriedShulkers.resolve] prefers the box at its position over either.
      */
     fun scan(server: MinecraftServer): Sighting {
@@ -84,14 +85,18 @@ object ShulkerStamp {
             val carrier = Carrier(player.uuidAsString, player.name.string)
             online += carrier.uuid
 
-            fun consider(stack: ItemStack) {
+            fun consider(stack: ItemStack, inEnderChest: Boolean = false) {
                 val tagId = stampOf(stack) ?: return
-                if (tagId !in boxes) boxes[tagId] = CarriedBox(tagId, carrier, ContainerSweep.contentsOf(stack))
+                if (tagId !in boxes) {
+                    boxes[tagId] = CarriedBox(tagId, carrier, ContainerSweep.contentsOf(stack), inEnderChest)
+                }
             }
 
             val inventory = player.inventory
             for (slot in 0 until inventory.size()) consider(inventory.getStack(slot))
             consider(player.currentScreenHandler.cursorStack)
+            val enderChest = player.enderChestInventory
+            for (slot in 0 until enderChest.size()) consider(enderChest.getStack(slot), inEnderChest = true)
         }
         return Sighting(online, boxes)
     }
