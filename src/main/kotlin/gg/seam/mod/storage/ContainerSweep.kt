@@ -76,11 +76,15 @@ object ContainerSweep {
      *
      * [interest] bounds what is reported. Without it the push would carry an inventory of somebody's
      * junk drawer and the webapp would quietly become a whole-world item census.
+     *
+     * [liveTags] is every tag id the reporter knows, which tells another tag's stamp from a dead one
+     * left on an untagged container ([matchStamp]).
      */
     fun readGroup(
         server: MinecraftServer,
         members: List<TaggedContainer>,
         interest: Set<String>,
+        liveTags: Set<Long>,
     ): Map<Long, Reading> {
         if (members.isEmpty()) return emptyMap()
 
@@ -102,7 +106,7 @@ object ContainerSweep {
                 unloaded += member
                 continue
             }
-            val inventory = identify(world, pos, member)
+            val inventory = identify(world, pos, member, liveTags)
             when {
                 inventory == null -> gone += member
                 holder == null -> {
@@ -149,25 +153,56 @@ object ContainerSweep {
      * ([ShulkerStamp.stampBlock]), not by the position:
      *
      * - No taggable container, or another kind than the tag's: not there.
-     * - Stamped with this tag's id: there.
-     * - Stamped with another tag's id: another tag's container, so not there.
-     * - Not stamped, on a tag the webapp says is stamped: the stamped one was broken and this is a
-     *   new one, so not there. Chests, barrels, hoppers, droppers and dispensers lose their stamp
-     *   when broken, because their loot tables do not copy `custom_data` onto the drop.
-     * - Not stamped, on a tag that never was: stamped now, and there. A tag made before this, or
-     *   tagged by the gesture since the last pass, can only be matched by its position until then.
+     * - Anything else is [matchStamp]'s to decide.
      */
-    private fun identify(world: ServerWorld, pos: BlockPos, member: TaggedContainer): Inventory? {
+    private fun identify(world: ServerWorld, pos: BlockPos, member: TaggedContainer, liveTags: Set<Long>): Inventory? {
         val state = world.getBlockState(pos)
         val kind = ContainerKind.of(state.block) ?: return null
         if (member.kind.isNotEmpty() && kind != member.kind) return null
         val blockEntity = world.getBlockEntity(pos) ?: return null
-        when (ShulkerStamp.stampOf(blockEntity)) {
-            member.id -> Unit
-            null -> if (member.stamped) return null else ShulkerStamp.stampBlock(blockEntity, member.id)
-            else -> return null
+        when (matchStamp(ShulkerStamp.stampOf(blockEntity), member, liveTags)) {
+            StampMatch.THIS_ONE -> Unit
+            StampMatch.STAMP_IT -> ShulkerStamp.stampBlock(blockEntity, member.id)
+            StampMatch.ANOTHER -> return null
         }
         return inventoryAt(world, pos)
+    }
+
+    enum class StampMatch {
+        /** The container this tag means. */
+        THIS_ONE,
+
+        /** Not stamped for any live tag yet, so this tag's stamp goes on it now, and it is the one. */
+        STAMP_IT,
+
+        /** Some other container: the tagged one is not here. */
+        ANOTHER,
+    }
+
+    /**
+     * Whether the container carrying [stamp] is the one [member] means (MCO-873).
+     *
+     * - This tag's id: it is.
+     * - Another **live** tag's id ([liveTags] is every tag in this reporter's list): that tag's
+     *   container, so not this one.
+     * - No stamp, or the id of a tag that no longer exists, on a tag the webapp says is stamped: the
+     *   stamped container was broken, and this is a new one. Chests, barrels, hoppers, droppers and
+     *   dispensers lose their stamp when broken, because their loot tables do not copy `custom_data`
+     *   onto the drop.
+     * - No stamp, or a dead tag's id, on a tag that was never stamped: stamped now. A dead id is left
+     *   behind on every container that was untagged, since nothing can clear a stamp when the tag is
+     *   deleted. Without this, untagging a chest and tagging it again would delete the new tag at the
+     *   next pass. A tag made before stamping existed, or tagged since the last pass, can only be
+     *   matched by its position until it is stamped.
+     *
+     * The tag list comes from one pull, so an untagged container's old id and its new tag never sit
+     * in [liveTags] together.
+     */
+    fun matchStamp(stamp: Long?, member: TaggedContainer, liveTags: Set<Long>): StampMatch = when {
+        stamp == member.id -> StampMatch.THIS_ONE
+        stamp != null && stamp in liveTags -> StampMatch.ANOTHER
+        member.stamped -> StampMatch.ANOTHER
+        else -> StampMatch.STAMP_IT
     }
 
     /**

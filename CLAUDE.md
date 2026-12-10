@@ -173,12 +173,15 @@ Built by **MCO-534** (packaging), **MCO-260** (the sweep) and **MCO-535** (the p
 - **A tag belongs to a container, not a position** (MCO-873). Vanilla gives a container no identity,
   so the sweep gives it one: the first read stamps the block entity with the tag id
   (`ShulkerStamp.stampBlock`, both halves of a double chest), and every read checks it. A position
-  that is empty, holds another kind of container, holds another tag's stamp, or holds an unstamped
-  container on a tag the webapp says is stamped means the tagged container is **gone**: the reporter
-  reports `gone` and the webapp deletes the tag. A chest's, barrel's or hopper's stamp dies with it,
-  because their loot tables do not copy `custom_data` onto the drop (verified live). So a chest
-  placed where a tagged one stood is untagged, and a tag on an empty position is removed at its first
-  read. The webapp keeps the `stamped` bit, not the reporter: every tag made before this was read
+  that is empty, holds another kind of container, holds another *live* tag's stamp, or holds an
+  unstamped container on a tag the webapp says is stamped means the tagged container is **gone**: the
+  reporter reports `gone` and the webapp deletes the tag. A chest's, barrel's or hopper's stamp dies
+  with it, because their loot tables do not copy `custom_data` onto the drop (verified live for those
+  three; droppers and dispensers are assumed the same). So a chest placed where a tagged one stood is
+  untagged, and a tag on an empty position is removed at its first read. **A stamp outlives its tag**:
+  nothing can clear it when a tag is deleted, so an untagged container keeps a dead id. A stamp whose
+  id is not in the reporter's tag list counts as no stamp (`ContainerSweep.matchStamp`), or untagging
+  a chest and tagging it again would delete the new tag at the next pass. The webapp keeps the `stamped` bit, not the reporter: every tag made before this was read
   without a stamp, and "no stamp means gone" would have deleted them all. An unloaded chunk, or a
   dimension the server does not have, says nothing. **A shulker box is never gone**: it reads
   `missing` and keeps its tag, because it can turn up again (MCO-875).

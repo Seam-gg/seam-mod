@@ -84,6 +84,9 @@ class ReporterService(
     /** Tags split into physical inventories — see [ContainerSweep.groupsOf]. A pass walks these. */
     private var groups: List<List<TaggedContainer>> = emptyList()
 
+    /** Every tag id in [tags], kept with [groups]: a stamp with any other id is a dead tag's. */
+    private var liveTagIds: Set<Long> = emptySet()
+
     /** How far into [groups] the current pass has got. */
     private var groupCursor = 0
     private var passActive = false
@@ -124,7 +127,7 @@ class ReporterService(
             if (ShulkerStamp.stampAt(server, at) == tagId) boxPlaced(tagId, at)
         }
         tick(
-            read = { group, wanted -> ContainerSweep.readGroup(server, group, wanted) },
+            read = { group, wanted -> ContainerSweep.readGroup(server, group, wanted, liveTagIds) },
             carried = { ShulkerStamp.scan(server) },
         )
     }
@@ -303,6 +306,7 @@ class ReporterService(
 
     private fun regroup() {
         groups = ContainerSweep.groupsOf(effectiveTags())
+        liveTagIds = tags.mapTo(HashSet()) { it.id }
         if (groupCursor > groups.size) groupCursor = groups.size
     }
 
