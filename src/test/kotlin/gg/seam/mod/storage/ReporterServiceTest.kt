@@ -53,6 +53,7 @@ class ReporterServiceTest {
     /** Every read the fake world serves, by tag id, plus a record of which groups were read. */
     private val readings = mutableMapOf<Long, ContainerSweep.Reading>()
     private val groupsRead = mutableListOf<List<Long>>()
+    private val tagsRead = mutableListOf<TaggedContainer>()
     private val interestSeen = mutableListOf<Set<String>>()
 
     /** Who is online and what stamped boxes they carry, as the fake world reports it. */
@@ -63,6 +64,7 @@ class ReporterServiceTest {
 
     private val reader = ReporterService.GroupReader { group, wanted ->
         groupsRead += group.map { it.id }
+        tagsRead += group
         interestSeen += wanted
         group.mapNotNull { m ->
             val at = readingsAt["${m.dimension} ${m.x},${m.y},${m.z}"]
@@ -249,7 +251,7 @@ class ReporterServiceTest {
 
         val body = pushes.first { it.contains("\"in_transit\"") }
         assertTrue(body.contains("\"count\":12"), "the carried contents were not pushed: $body")
-        assertTrue(body.contains("\"carried_by\":{\"uuid\":\"uuid-even\",\"name\":\"Even\"}"), body)
+        assertTrue(body.contains(CARRIED), body)
     }
 
     @Test
@@ -268,7 +270,7 @@ class ReporterServiceTest {
     @Test
     fun `after a restart, a box whose carrier is offline is left alone rather than reported missing`() {
         // The webapp remembers the carrier; this reporter has just started and remembers nothing.
-        tagExtras[1] = """"state":"in_transit","carried_by":{"uuid":"uuid-even","name":"Even"}"""
+        tagExtras[1] = """"state":"in_transit",$CARRIED"""
         tagsBody = tagsResponse(tag(1, kind = ContainerKind.SHULKER_BOX))
         readings[1] = ContainerSweep.Reading(1, ContainerSweep.STATE_MISSING, emptyMap())
         sighting = Sighting(online = emptySet(), boxes = emptyMap())
@@ -310,8 +312,7 @@ class ReporterServiceTest {
 
         val body = pushes.first { it.contains("\"in_transit\"") }
         assertTrue(body.contains("\"count\":12"), "the stored contents were not pushed: $body")
-        assertTrue(body.contains("\"carried_by\":{\"uuid\":\"uuid-even\",\"name\":\"Even\"}"), body)
-        assertTrue(body.contains("\"carried_in\":\"ender_chest\""), body)
+        assertTrue(body.contains(ENDER), body)
     }
 
     @Test
@@ -320,20 +321,20 @@ class ReporterServiceTest {
         sighting = Sighting(setOf(even.uuid), mapOf(1L to CarriedBox(1, even, mapOf("minecraft:iron_ingot" to 12L))))
         val service = service()
         service.tickUntil("the in_transit report") { pushes.any { it.contains("\"in_transit\"") } }
-        assertTrue(pushes.none { it.contains("\"carried_in\":\"ender_chest\"") })
+        assertTrue(pushes.none { it.contains("\"kind\":\"ender_chest\"") })
 
         // Same box, same contents, same player: only where it is differs, and that is what the
         // label tells whoever is looking for the stock.
         sighting = inEnderChest()
         clock = clock.plus(Duration.ofSeconds(31))
-        service.tickUntil("the ender chest report") { pushes.any { it.contains("\"carried_in\":\"ender_chest\"") } }
+        service.tickUntil("the ender chest report") { pushes.any { it.contains("\"kind\":\"ender_chest\"") } }
 
         // And back out again: on the player, so the push stops saying ender chest.
         val before = pushes.size
         sighting = Sighting(setOf(even.uuid), mapOf(1L to CarriedBox(1, even, mapOf("minecraft:iron_ingot" to 12L))))
         clock = clock.plus(Duration.ofSeconds(31))
         service.tickUntil("the on-player report") {
-            pushes.drop(before).any { it.contains("\"in_transit\"") && !it.contains("\"carried_in\":\"ender_chest\"") }
+            pushes.drop(before).any { it.contains("\"in_transit\"") && !it.contains("\"kind\":\"ender_chest\"") }
         }
     }
 
@@ -358,6 +359,9 @@ class ReporterServiceTest {
 
     private val nether = Placement("minecraft:the_nether", 5, 70, -3)
 
+    /** A push asking for box 1's tag to follow it to [nether]. */
+    private fun String.movesToTheNether() = contains(NETHER)
+
     /** Box 1, carried by Even, then set down in the nether — where the fake world now reads it. */
     private fun placedInTheNether(): ReporterService {
         tagsBody = tagsResponse(tag(1, kind = ContainerKind.SHULKER_BOX))
@@ -376,52 +380,109 @@ class ReporterServiceTest {
     fun `a box set down somewhere new is read there at once, and asks for its tag to follow`() {
         val service = placedInTheNether()
         // No clock advance: a placement starts a pass now, rather than one interval from now.
-        service.tickUntil("the move") { pushes.any { it.contains("\"moved_to\"") } }
+        service.tickUntil("the move") { pushes.any { it.movesToTheNether() } }
 
-        val body = pushes.first { it.contains("\"moved_to\"") }
+        val body = pushes.first { it.movesToTheNether() }
         assertTrue(body.contains("\"state\":\"ok\""), body)
-        assertTrue(body.contains("\"moved_to\":{\"dimension\":\"minecraft:the_nether\",\"x\":5,\"y\":70,\"z\":-3}"), body)
         assertTrue(pushes.none { it.contains("\"missing\"") }, "the box went missing on the way: $pushes")
     }
 
     @Test
     fun `once the move is accepted the box is read at its new position, and the move is not resent`() {
-        pushBody = """{"accepted":1,"rejected":0,"projects_recomputed":1,"moves_refused":[]}"""
+        pushBody = """{"accepted":1,"rejected":0,"projects_recomputed":1}"""
         val service = placedInTheNether()
-        service.tickUntil("the move") { pushes.any { it.contains("\"moved_to\"") } }
+        service.tickUntil("the move") { pushes.any { it.movesToTheNether() } }
         service.tickUntil("the move to be accepted") { groupsRead.isNotEmpty() && service.status().lastPushContainers > 0 }
 
         // Webapp's tag list has not been re-pulled yet; the reporter must not fall back to the old spot.
-        val movesBefore = pushes.count { it.contains("\"moved_to\"") }
+        val movesBefore = pushes.count { it.movesToTheNether() }
         groupsRead.clear()
         clock = clock.plus(Duration.ofSeconds(31))
         val before = pushes.size
         service.tickUntil("the next pass and push") { groupsRead.isNotEmpty() && pushes.size > before }
 
-        assertEquals(movesBefore, pushes.count { it.contains("\"moved_to\"") }, "the move was resent: $pushes")
+        assertEquals(movesBefore, pushes.count { it.movesToTheNether() }, "the move was resent: $pushes")
         assertTrue(pushes.none { it.contains("\"missing\"") }, "the old position was read again: $pushes")
     }
 
     @Test
-    fun `a refused move is not resent, and the box reads missing as the webapp wrote it`() {
-        pushBody = """{"accepted":1,"rejected":0,"projects_recomputed":1,"moves_refused":[1]}"""
-        val service = placedInTheNether()
-        service.tickUntil("the refusal") { service.status().lastError?.contains("refused to move") == true }
+    fun `a box read at its own position says so, so a restarted reporter knows where to look`() {
+        tagsBody = tagsResponse(tag(1, kind = ContainerKind.SHULKER_BOX))
+        readings[1] = ok(1, "minecraft:iron_ingot" to 4L)
 
-        val movesBefore = pushes.count { it.contains("\"moved_to\"") }
+        service().tickUntil("the ok report") { pushes.any { it.contains("\"ok\"") } }
+
+        val body = pushes.first { it.contains("\"ok\"") }
+        assertTrue(body.contains("""$PLACED_AT_HOME"""), body)
+    }
+
+    // ── A container that is gone loses its tag (MCO-873) ───────────────────────
+
+    @Test
+    fun `a gone chest is pushed once, and its tag is not read again`() {
+        tagsBody = tagsResponse(tag(1), tag(2))
+        readings[1] = ContainerSweep.Reading(1, ContainerSweep.STATE_GONE, emptyMap())
+        readings[2] = ok(2, "minecraft:iron_ingot" to 3L)
+        pushBody = """{"accepted":2,"rejected":0,"projects_recomputed":1,"removed":1}"""
+
+        val service = service()
+        service.tickUntil("the gone report") { pushes.any { it.contains("\"gone\"") } }
+        service.tickUntil("the push to be accepted") { service.status().lastPushAt != null && service.status().lastPushContainers > 0 }
+        assertEquals(1, service.status().taggedContainers, "the gone tag was kept")
+
+        groupsRead.clear()
         clock = clock.plus(Duration.ofSeconds(31))
         val before = pushes.size
-        service.tickUntil("the next push") { pushes.size > before }
+        service.tickUntil("the next pass and push") { groupsRead.isNotEmpty() && pushes.size > before }
 
-        assertEquals(movesBefore, pushes.count { it.contains("\"moved_to\"") }, "the refused move was resent: $pushes")
-        assertTrue(pushes.drop(before).none { it.contains("\"ok\"") }, "the box was claimed at its old tag: $pushes")
+        assertTrue(groupsRead.flatten().none { it == 1L }, "the gone tag was read again: $groupsRead")
+        assertEquals(1, pushes.count { it.contains("\"gone\"") }, "gone was resent: $pushes")
+        assertNull(service.status().lastError, "an accepted removal is not an error")
+    }
+
+    @Test
+    fun `a stamp is pushed with the reading that found it`() {
+        tagsBody = tagsResponse(tag(1))
+        readings[1] = ok(1, "minecraft:iron_ingot" to 3L).copy(stamped = true)
+
+        service().tickUntil("the ok report") { pushes.any { it.contains("\"ok\"") } }
+
+        assertTrue(pushes.first { it.contains("\"ok\"") }.contains("\"stamped\":true"))
+    }
+
+    @Test
+    fun `the webapp's stamp comes back with the tag list`() {
+        tagExtras[1] = """"stamped":true"""
+        tagsBody = tagsResponse(tag(1))
+        readings[1] = ok(1)
+
+        service().tickUntil("a pass") { groupsRead.isNotEmpty() }
+
+        assertTrue(tagsRead.first().stamped, "the sweep was not told the container is stamped")
+    }
+
+    @Test
+    fun `a re-tag that cleared the webapp's stamp gets it sent again, though nothing else changed`() {
+        tagExtras[1] = """"stamped":true"""
+        tagsBody = tagsResponse(tag(1))
+        readings[1] = ok(1, "minecraft:iron_ingot" to 3L).copy(stamped = true)
+        val service = service()
+        service.tickUntil("the ok report") { pushes.any { it.contains("\"stamped\":true") } }
+        service.tickUntil("it to be confirmed") { service.status().lastPushContainers > 0 }
+
+        // Someone re-tags the chest; the webapp's copy is unstamped now, the block still is.
+        tagExtras.remove(1)
+        tagsBody = tagsResponse(tag(1))
+        val before = pushes.size
+        clock = clock.plus(Duration.ofSeconds(ReporterService.TAG_PULL_SECONDS + 1))
+        service.tickUntil("the stamp sent again") { pushes.drop(before).any { it.contains("\"stamped\":true") } }
     }
 
     @Test
     fun `a box picked up again before its move landed is carried, not moved`() {
         pushStatus = 500
         val service = placedInTheNether()
-        service.tickUntil("the move") { pushes.any { it.contains("\"moved_to\"") } }
+        service.tickUntil("the move") { pushes.any { it.movesToTheNether() } }
 
         readingsAt.clear()
         sighting = Sighting(setOf(even.uuid), mapOf(1L to CarriedBox(1, even, mapOf("minecraft:iron_ingot" to 9L))))
@@ -432,7 +493,8 @@ class ReporterServiceTest {
 
         val body = pushes.drop(before).first { it.contains("\"count\":9") }
         assertTrue(body.contains("\"in_transit\""), body)
-        assertTrue(!body.contains("\"moved_to\""), body)
+        assertTrue(!body.movesToTheNether(), body)
+        assertTrue(body.contains(CARRIED), body)
     }
 
     @Test
@@ -442,7 +504,8 @@ class ReporterServiceTest {
         readings[1] = ok(1, "minecraft:iron_ingot" to 12L)
         service.tickUntil("the ok report") { pushes.any { it.contains("\"ok\"") } }
 
-        assertTrue(pushes.none { it.contains("\"moved_to\"") }, "a box at home asked to move: $pushes")
+        assertTrue(pushes.none { it.movesToTheNether() }, "a box at home asked to move: $pushes")
+        assertTrue(pushes.first { it.contains("\"ok\"") }.contains(PLACED_AT_HOME))
     }
 
     @Test
@@ -455,7 +518,7 @@ class ReporterServiceTest {
         clock = clock.plus(Duration.ofSeconds(31))
         service.tickUntil("a push") { pushes.any { it.contains("\"ok\"") } }
 
-        assertTrue(pushes.none { it.contains("\"moved_to\"") })
+        assertTrue(pushes.none { it.contains("\"location\"") }, "a chest said where it is: $pushes")
     }
 
     @Test
@@ -541,5 +604,12 @@ class ReporterServiceTest {
             ReporterService.REPORTER_VERSION.startsWith("$modVersion+"),
             "REPORTER_VERSION=${ReporterService.REPORTER_VERSION} but modVersion=$modVersion",
         )
+    }
+
+    private companion object {
+        const val CARRIED = """"location":{"kind":"carried","player":{"uuid":"uuid-even","name":"Even"}}"""
+        const val ENDER = """"location":{"kind":"ender_chest","player":{"uuid":"uuid-even","name":"Even"}}"""
+        const val NETHER = """"location":{"kind":"placed","dimension":"minecraft:the_nether","x":5,"y":70,"z":-3}"""
+        const val PLACED_AT_HOME = """"location":{"kind":"placed","dimension":"minecraft:overworld","x":1,"y":64,"z":0}"""
     }
 }

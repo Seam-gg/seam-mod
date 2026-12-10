@@ -4,6 +4,7 @@ import net.minecraft.block.Block
 import net.minecraft.block.ShulkerBoxBlock
 import net.minecraft.block.entity.BlockEntity
 import net.minecraft.block.entity.ShulkerBoxBlockEntity
+import net.minecraft.component.ComponentMap
 import net.minecraft.component.DataComponentTypes
 import net.minecraft.component.type.NbtComponent
 import net.minecraft.entity.player.PlayerEntity
@@ -39,6 +40,11 @@ import net.minecraft.world.World
  * player, an explosion, a piston. (Creative mode is the exception: it builds the drop by hand from
  * the block entity's components and never consults the loot table. Counting stock in creative means
  * nothing, so it is left out rather than hooked.)
+ *
+ * **Every other tagged container is stamped where it stands** ([stampBlock], MCO-873), by the sweep
+ * the first time it reads the tag. Vanilla gives a container no identity of its own, so the stamp
+ * is what tells the tagged chest from a new one placed where it stood. The same loot tables that
+ * drop a box's stamp drop a chest's, which is the point: a broken chest's stamp dies with it.
  */
 object ShulkerStamp {
 
@@ -141,8 +147,26 @@ object ShulkerStamp {
         return stampOf(stack.get(DataComponentTypes.CUSTOM_DATA))
     }
 
-    private fun stampOf(blockEntity: BlockEntity?): Long? =
+    /** The tag id stamped on a placed container, or null. */
+    fun stampOf(blockEntity: BlockEntity?): Long? =
         stampOf(blockEntity?.components?.get(DataComponentTypes.CUSTOM_DATA))
+
+    /**
+     * Stamps a placed container with [tagId], keeping whatever else its `custom_data` holds. A block
+     * entity keeps the components it does not consume and saves them with the chunk, so the stamp
+     * persists; [BlockEntity.markDirty] is what gets the chunk saved.
+     */
+    fun stampBlock(blockEntity: BlockEntity, tagId: Long) {
+        val nbt = blockEntity.components.get(DataComponentTypes.CUSTOM_DATA)?.copyNbt() ?: NbtCompound()
+        nbt.put(ROOT, NbtCompound().apply { putLong(TAG_ID, tagId) })
+        blockEntity.setComponents(
+            ComponentMap.builder()
+                .addAll(blockEntity.components)
+                .add(DataComponentTypes.CUSTOM_DATA, NbtComponent.of(nbt))
+                .build()
+        )
+        blockEntity.markDirty()
+    }
 
     private fun stampOf(data: NbtComponent?): Long? {
         if (data == null || data.isEmpty) return null

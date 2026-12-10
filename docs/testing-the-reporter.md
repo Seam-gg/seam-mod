@@ -130,7 +130,10 @@ From the other side:
 - Putting more into a chest changes the number within one sweep interval (30s by default).
 - Changing **nothing** produces no further pushes. The reporter sends only what changed, so a quiet
   base is quiet — a push per interval carrying the whole world would be a bug.
-- Breaking a tagged chest reports it `missing` **once**, and its stock stops counting.
+- Breaking a tagged chest reports it `gone` **once**, and its tag is removed, stock and all
+  (MCO-873). A chest placed there afterwards is untagged. So is a tag on an empty position, at its
+  first read. `data get block <x> <y> <z> components` shows the stamp the sweep writes:
+  `{"minecraft:custom_data": {seam_notebook: {tag_id: <id>L}}}`.
 - Walking away until the chunk unloads changes nothing: the last reading stands, because nobody was
   there to change it.
 

@@ -44,8 +44,9 @@ Built by **MCO-534** (packaging), **MCO-260** (the sweep) and **MCO-535** (the p
   untouched. The mod registers **no blocks, items or packets**, so a client without it can join a
   server with it and vice versa. There is no compatibility matrix to maintain, deliberately: **the two
   halves never speak to each other — they meet in mc-org.** The server half does write one thing
-  into the world: a vanilla `minecraft:custom_data` stamp on a tagged shulker box as it drops (see
-  § Design decisions). A vanilla component registers nothing, so the property above holds.
+  into the world: a vanilla `minecraft:custom_data` stamp with the tag id, on every tagged container
+  it reads and on a tagged shulker box as it drops (see § Design decisions). A vanilla component
+  registers nothing, so the property above holds.
 - **`gg.seam.mod.storage` must not reference `MinecraftClient`.** Anywhere. It depends only on
   `net.minecraft.server.*` and the existing API client. A stray client reference will not class-load on
   a dedicated server — the one mistake here that fails loudly and late, and it fails on somebody
@@ -151,8 +152,8 @@ Built by **MCO-534** (packaging), **MCO-260** (the sweep) and **MCO-535** (the p
   players' inventories **and ender chests**. `CarriedShulkers` is the rule: carrier offline → say
   nothing, since an offline inventory or ender chest cannot change any more than an unloaded chunk
   can; carrier online without it → `missing`. That is the whole of player-inventory counting:
-  **tagged shulker boxes only.** A box in an ender chest is `in_transit` with `carried_in:
-  "ender_chest"`, so the webapp and the notebook say "in Even's ender chest" rather than "with
+  **tagged shulker boxes only.** A box in an ender chest is `in_transit` with location
+  `ender_chest`, so the webapp and the notebook say "in Even's ender chest" rather than "with
   Even" (MCO-628): only that player can reach it, but it is real stock on its way to the build.
   The carrier comes back from the webapp's tag list, so a restart does not mistake "logged off" for
   "lost it".
@@ -161,13 +162,31 @@ Built by **MCO-534** (packaging), **MCO-260** (the sweep) and **MCO-535** (the p
 - **A stamped box set down somewhere new takes its tag with it** (MCO-630). A placed block entity
   keeps the `custom_data` stamp (verified live), so the box stays recognisable. A server-side
   `UseBlockCallback` notes where vanilla will put it (`ItemPlacementContext`). The next tick checks
-  that a box with that stamp is standing there, and the reporter reads it there, sending `moved_to`
-  until the webapp accepts. **An accepted move becomes the tag's position here at once.** Waiting for
-  the next tag pull would let the next pass read the old, empty position and report the box
-  `missing`, undoing the move. A move onto another tag's position is refused: the webapp writes the
-  box `missing` and the reporter stops sending it. The box then counts under the tag whose position it
-  stands on, because a tag reads whatever container is at its position. A dispenser-placed box is not
-  followed.
+  that a box with that stamp is standing there, and the reporter reads it there, sending a `placed`
+  location until the webapp accepts. **An accepted move becomes the tag's position here at once.**
+  Waiting for the next tag pull would let the next pass read the old, empty position and report the
+  box `missing`, undoing the move. Nothing is refused: a box's position is a reported fact, not a
+  claim on it, so a box can stand where a chest's tag was, or sit inside a tagged chest (MCO-873). A
+  dispenser-placed box is not followed.
+  *(A move onto another tag's position was refused until 2026-12-10, and the box then counted under
+  the chest's tag, for the chest's project.)*
+- **A tag belongs to a container, not a position** (MCO-873). Vanilla gives a container no identity,
+  so the sweep gives it one: the first read stamps the block entity with the tag id
+  (`ShulkerStamp.stampBlock`, both halves of a double chest), and every read checks it. A position
+  that is empty, holds another kind of container, holds another tag's stamp, or holds an unstamped
+  container on a tag the webapp says is stamped means the tagged container is **gone**: the reporter
+  reports `gone` and the webapp deletes the tag. A chest's, barrel's or hopper's stamp dies with it,
+  because their loot tables do not copy `custom_data` onto the drop (verified live). So a chest
+  placed where a tagged one stood is untagged, and a tag on an empty position is removed at its first
+  read. The webapp keeps the `stamped` bit, not the reporter: every tag made before this was read
+  without a stamp, and "no stamp means gone" would have deleted them all. An unloaded chunk, or a
+  dimension the server does not have, says nothing. **A shulker box is never gone**: it reads
+  `missing` and keeps its tag, because it can turn up again (MCO-875).
+- **A box's location is one field** (MCO-873): `placed`, `in_container`, `carried` or
+  `ender_chest`, with a position or a player. Every box reading that knows where the box is sends it,
+  and the tag pull returns it, which is what MCO-631's index is seeded from. A box is always a sweep
+  group of its own (`ContainerSweep.groupsOf`): inside a tagged chest it shares the chest's position
+  and key, and grouped with the chest one of them would be zeroed as "the other half".
 - **HTTP = JDK `java.net.http.HttpClient`** (no ktor). **JSON = kotlinx-serialization** (provided by FLK
   at runtime — `compileOnly`, never bundle). Marshal results back to the client thread with
   `MinecraftClient.getInstance().execute { }` — on the **client half only**. Server-half code has no

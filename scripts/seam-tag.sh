@@ -21,6 +21,10 @@
 #
 # Point it somewhere other than a local webapp with SEAM_API_BASE_URL.
 #
+# Tag a position with a container standing in it. The webapp cannot see the world, so it accepts
+# any position, but the reporter removes a tag whose position holds no container at its first read
+# (MCO-873).
+#
 # Both halves of a joined double chest are tagged separately, with the SAME group_key — the
 # position of one of them — or the sweep will count the pair twice. The webapp only accepts a
 # group_key that is the container's own position or an adjacent one.

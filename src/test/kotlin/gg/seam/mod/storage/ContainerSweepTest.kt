@@ -85,4 +85,17 @@ class ContainerSweepTest {
         // non-holder member of a group is reported as contributing nothing.
         assertEquals(2, groups.size)
     }
+
+    @Test
+    fun `a box at a chest's position is a group of its own, and so is every other box there`() {
+        // Two boxes inside a tagged chest share its position and its key (MCO-873). Grouped with the
+        // chest, two of the three would be read as "the other half" and zeroed.
+        val chest = tag(1, x = 5, z = 5, groupKey = "5,64,5")
+        val first = tag(2, x = 5, z = 5, groupKey = "5,64,5").copy(kind = ContainerKind.SHULKER_BOX)
+        val second = tag(3, x = 5, z = 5, groupKey = "5,64,5").copy(kind = ContainerKind.SHULKER_BOX)
+
+        val groups = ContainerSweep.groupsOf(listOf(chest, first, second))
+
+        assertEquals(setOf(listOf(1L), listOf(2L), listOf(3L)), groups.map { g -> g.map { it.id } }.toSet())
+    }
 }
