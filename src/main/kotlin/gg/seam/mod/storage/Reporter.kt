@@ -62,4 +62,9 @@ object Reporter {
     /** The tagged shulker box at a position, or null — including while the reporter is off. */
     fun taggedShulkerAt(dimension: String, pos: BlockPos): Long? =
         service?.taggedShulkerAt(dimension, pos)
+
+    /** A stamped box may have been set down; a no-op while the reporter is off. */
+    fun checkPlacement(tagId: Long, at: Placement) {
+        service?.checkPlacement(tagId, at)
+    }
 }

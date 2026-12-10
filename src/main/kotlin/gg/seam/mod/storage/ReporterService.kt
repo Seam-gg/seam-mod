@@ -2,6 +2,7 @@ package gg.seam.mod.storage
 
 import gg.seam.mod.api.ApiResult
 import gg.seam.mod.api.CarrierDto
+import gg.seam.mod.api.PositionDto
 import gg.seam.mod.api.describe
 import gg.seam.mod.api.ReportedContainerDto
 import gg.seam.mod.api.ReportedItemDto
@@ -67,6 +68,16 @@ class ReporterService(
      */
     private var rememberedCarriers: Map<Long, Carrier> = emptyMap()
 
+    /**
+     * Tagged shulker boxes set down somewhere new, whose move the webapp has not confirmed yet
+     * (MCO-630). While a box is here the sweep reads it at the new position, and its reading carries
+     * `moved_to` until the push that sends it is accepted — or refused, which drops it.
+     */
+    private val placements = mutableMapOf<Long, Placement>()
+
+    /** Placements seen by [ShulkerStamp.onUseBlock], checked against the world on the next tick. */
+    private val placementsToCheck = ArrayDeque<Pair<Long, Placement>>()
+
     /** Tags split into physical inventories — see [ContainerSweep.groupsOf]. A pass walks these. */
     private var groups: List<List<TaggedContainer>> = emptyList()
 
@@ -103,17 +114,50 @@ class ReporterService(
     }
 
     /** Called every server tick, on the server thread. */
-    fun tick(server: MinecraftServer) = tick(
-        read = { group, wanted -> ContainerSweep.readGroup(server, group, wanted) },
-        carried = { ShulkerStamp.scan(server) },
-    )
+    fun tick(server: MinecraftServer) {
+        // The callback fires before vanilla places the block, so the check waits until now.
+        while (true) {
+            val (tagId, at) = placementsToCheck.removeFirstOrNull() ?: break
+            if (ShulkerStamp.stampAt(server, at) == tagId) boxPlaced(tagId, at)
+        }
+        tick(
+            read = { group, wanted -> ContainerSweep.readGroup(server, group, wanted) },
+            carried = { ShulkerStamp.scan(server) },
+        )
+    }
+
+    /** A stamped box may have been set down at [at]; checked against the world on the next tick. */
+    fun checkPlacement(tagId: Long, at: Placement) {
+        placementsToCheck += tagId to at
+    }
+
+    /**
+     * A stamped shulker box is standing at [at], checked against the world. Back at its own
+     * position it needs nothing; anywhere else its tag should follow it, so the sweep reads it there
+     * from now on — and at once, so it is `ok` within one pass rather than one interval.
+     */
+    internal fun boxPlaced(tagId: Long, at: Placement) {
+        val tag = tags.firstOrNull { it.id == tagId && it.kind == ContainerKind.SHULKER_BOX } ?: return
+        if (tag.dimension == at.dimension && tag.x == at.x && tag.y == at.y && tag.z == at.z) {
+            if (placements.remove(tagId) == null) return
+        } else {
+            if (placements[tagId] == at) return
+            placements[tagId] = at
+            log.info(
+                "Tagged shulker box {} was set down at {} {},{},{}; its tag follows it",
+                tagId, at.dimension, at.x, at.y, at.z,
+            )
+        }
+        regroup()
+        if (!passActive) passStartedAt = null
+    }
 
     /**
      * The tagged shulker box at a position, for stamping it as it drops ([ShulkerStamp.onDrops]).
      * Called from block breaking, which is on the server thread like everything else here.
      */
     fun taggedShulkerAt(dimension: String, pos: BlockPos): Long? =
-        tags.firstOrNull {
+        effectiveTags().firstOrNull {
             it.kind == ContainerKind.SHULKER_BOX && it.dimension == dimension &&
                 it.x == pos.x && it.y == pos.y && it.z == pos.z
         }?.id
@@ -215,8 +259,8 @@ class ReporterService(
         tags = pulled
         interest = pulledInterest
         rememberedCarriers = pulledCarriers
-        groups = ContainerSweep.groupsOf(pulled)
-        if (groupCursor > groups.size) groupCursor = groups.size
+        placements.keys.retainAll(pulled.map { it.id }.toSet())
+        regroup()
 
         // A tag that has gone away must stop occupying the diff, or a later tag reusing its id
         // would be skipped as "unchanged".
@@ -238,6 +282,16 @@ class ReporterService(
                 )
             }
         }
+    }
+
+    /** The tags as the sweep should read them: the webapp's, with unconfirmed moves applied. */
+    private fun effectiveTags(): List<TaggedContainer> =
+        if (placements.isEmpty()) tags
+        else tags.map { tag -> placements[tag.id]?.let { tag.movedTo(it) } ?: tag }
+
+    private fun regroup() {
+        groups = ContainerSweep.groupsOf(effectiveTags())
+        if (groupCursor > groups.size) groupCursor = groups.size
     }
 
     // ── The sweep ──────────────────────────────────────────────────────────────
@@ -266,6 +320,7 @@ class ReporterService(
         // the position and the inventories are read in the same tick, and a box picked up between
         // the two looks is not briefly in neither place.
         var sighting: Sighting? = null
+        var placementsChanged = false
         while (budget > 0 && groupCursor < groups.size) {
             val group = groups[groupCursor++]
             // The union of the members' interests: a group is one inventory, and whichever member
@@ -284,11 +339,26 @@ class ReporterService(
                 } else {
                     readings[member.id]
                 }
-                if (reading != null) pending[member.id] = reading
+                // A box read where it was set down asks for its tag to follow. One that is no
+                // longer there — picked up again, or gone — is back to the ordinary rule above.
+                val placed = placements[member.id]
+                val withMove = when {
+                    placed == null || reading == null -> reading
+                    reading.state == ContainerSweep.STATE_OK -> reading.copy(movedTo = placed)
+                    reading.state == ContainerSweep.STATE_UNREADABLE -> reading
+                    else -> {
+                        placements.remove(member.id)
+                        placementsChanged = true
+                        reading
+                    }
+                }
+                if (withMove != null) pending[member.id] = withMove
             }
             budget -= group.size
         }
         if (groupCursor >= groups.size) {
+            // Regrouping mid-pass would shift the cursor under the walk, so it waits for the end.
+            if (placementsChanged) regroup()
             passActive = false
             lastPassEndedAt = now()
             pushDue = true
@@ -325,6 +395,7 @@ class ReporterService(
                     seenAt = instant.toString(),
                     items = reading.counts.map { ReportedItemDto(it.key, it.value) },
                     carriedBy = reading.carrier?.let { CarrierDto(it.uuid, it.name) },
+                    movedTo = reading.movedTo?.let { PositionDto(it.dimension, it.x, it.y, it.z) },
                 )
             },
         )
@@ -349,6 +420,7 @@ class ReporterService(
                         lastPushAt = instant
                         lastPushContainers = changed.size
                         lastError = null
+                        settleMoves(changed, result.value.movesRefused.toSet())
                         if (result.value.rejected > 0) {
                             fail(
                                 "The webapp rejected ${result.value.rejected} container(s)",
@@ -362,6 +434,38 @@ class ReporterService(
                 }
             }
         }
+    }
+
+    /**
+     * What an accepted push means for the moves it carried. A move the webapp made is now the
+     * tag's position, so this reporter adopts it rather than waiting a minute for the next pull —
+     * otherwise the next pass reads the old position and undoes it. A refused one was written as
+     * `missing`, and the box is not followed any further until it is set down somewhere else.
+     */
+    private fun settleMoves(pushed: Map<Long, ContainerSweep.Reading>, refused: Set<Long>) {
+        var moved = false
+        for ((id, reading) in pushed) {
+            val to = reading.movedTo ?: continue
+            if (placements[id] == to) placements.remove(id)
+            if (id in refused) {
+                // What the webapp wrote. A newer reading (picked up again since) stays pending.
+                val missing = ContainerSweep.Reading(id, ContainerSweep.STATE_MISSING, emptyMap())
+                lastPushed[id] = missing
+                if (pending[id] == reading) pending[id] = missing
+                fail(
+                    "The webapp refused to move shulker box $id",
+                    "${to.dimension} ${to.x},${to.y},${to.z} is another tag's, or the tag is not a shulker box's",
+                )
+            } else {
+                tags = tags.map { if (it.id == id) it.movedTo(to) else it }
+                // The confirmed reading, minus the move it no longer needs to ask for.
+                val settled = reading.copy(movedTo = null)
+                lastPushed[id] = settled
+                if (pending[id] == reading) pending[id] = settled
+            }
+            moved = true
+        }
+        if (moved) regroup()
     }
 
     /** One place for "it did not work", so `/seam status` can show the same thing the log said. */

@@ -6,6 +6,7 @@ import gg.seam.mod.storage.SeamCommand
 import gg.seam.mod.storage.ShulkerStamp
 import net.fabricmc.api.ModInitializer
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents
+import net.fabricmc.fabric.api.event.player.UseBlockCallback
 import net.fabricmc.fabric.api.loot.v3.LootTableEvents
 import org.slf4j.LoggerFactory
 
@@ -56,5 +57,8 @@ object SeamServer : ModInitializer {
         LootTableEvents.MODIFY_DROPS.register { _, context, drops ->
             ShulkerStamp.onDrops(context, drops, Reporter::taggedShulkerAt)
         }
+
+        // And when a carried box is set down somewhere new, its tag follows it there (MCO-630).
+        UseBlockCallback.EVENT.register(ShulkerStamp::onUseBlock)
     }
 }

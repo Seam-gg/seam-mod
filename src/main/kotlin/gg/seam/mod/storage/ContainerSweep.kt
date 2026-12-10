@@ -24,13 +24,15 @@ object ContainerSweep {
 
     /**
      * What one container looked like when the sweep reached it. [carrier] is set only for
-     * [STATE_IN_TRANSIT] — see [CarriedShulkers].
+     * [STATE_IN_TRANSIT] — see [CarriedShulkers]. [movedTo] is set only for [STATE_OK], on a
+     * tagged shulker box read where it was set down rather than at its tagged position (MCO-630).
      */
     data class Reading(
         val tagId: Long,
         val state: String,
         val counts: Map<String, Long>,
         val carrier: Carrier? = null,
+        val movedTo: Placement? = null,
     )
 
     const val STATE_OK = "ok"
@@ -233,6 +235,10 @@ data class TaggedContainer(
     /** The webapp's [ContainerKind] for the tag; a `shulker_box` can be carried ([CarriedShulkers]). */
     val kind: String = "",
 ) {
+    /** This tag at [to]. A shulker box is never half of a pair, so its group is its own position. */
+    fun movedTo(to: Placement) =
+        copy(dimension = to.dimension, x = to.x, y = to.y, z = to.z, groupKey = "${to.x},${to.y},${to.z}")
+
     fun dimensionKey(): net.minecraft.registry.RegistryKey<net.minecraft.world.World> =
         net.minecraft.registry.RegistryKey.of(
             net.minecraft.registry.RegistryKeys.WORLD,

@@ -58,10 +58,16 @@ class ReporterServiceTest {
     /** Who is online and what stamped boxes they carry, as the fake world reports it. */
     @Volatile private var sighting = Sighting.NONE
 
+    /** Reads that depend on where a tag is read — a box set down somewhere new (MCO-630). */
+    private val readingsAt = mutableMapOf<String, (Long) -> ContainerSweep.Reading>()
+
     private val reader = ReporterService.GroupReader { group, wanted ->
         groupsRead += group.map { it.id }
         interestSeen += wanted
-        group.mapNotNull { m -> readings[m.id]?.let { m.id to it } }.toMap()
+        group.mapNotNull { m ->
+            val at = readingsAt["${m.dimension} ${m.x},${m.y},${m.z}"]
+            (at?.invoke(m.id) ?: readings[m.id])?.let { m.id to it }
+        }.toMap()
     }
 
     @BeforeTest
@@ -288,6 +294,110 @@ class ReporterServiceTest {
         sighting = Sighting(setOf(even.uuid), emptyMap())
         clock = clock.plus(Duration.ofSeconds(31))
         service.tickUntil("the missing report") { pushes.any { it.contains("\"missing\"") } }
+    }
+
+    // ── A box set down somewhere new takes its tag along (MCO-630) ─────────────
+
+    private val nether = Placement("minecraft:the_nether", 5, 70, -3)
+
+    /** Box 1, carried by Even, then set down in the nether — where the fake world now reads it. */
+    private fun placedInTheNether(): ReporterService {
+        tagsBody = tagsResponse(tag(1, kind = ContainerKind.SHULKER_BOX))
+        readings[1] = ContainerSweep.Reading(1, ContainerSweep.STATE_MISSING, emptyMap())
+        sighting = Sighting(setOf(even.uuid), mapOf(1L to CarriedBox(1, even, mapOf("minecraft:iron_ingot" to 12L))))
+        val service = service()
+        service.tickUntil("the in_transit report") { pushes.any { it.contains("\"in_transit\"") } }
+
+        sighting = Sighting(setOf(even.uuid), emptyMap())
+        readingsAt["minecraft:the_nether 5,70,-3"] = { id -> ok(id, "minecraft:iron_ingot" to 12L) }
+        service.boxPlaced(1, nether)
+        return service
+    }
+
+    @Test
+    fun `a box set down somewhere new is read there at once, and asks for its tag to follow`() {
+        val service = placedInTheNether()
+        // No clock advance: a placement starts a pass now, rather than one interval from now.
+        service.tickUntil("the move") { pushes.any { it.contains("\"moved_to\"") } }
+
+        val body = pushes.first { it.contains("\"moved_to\"") }
+        assertTrue(body.contains("\"state\":\"ok\""), body)
+        assertTrue(body.contains("\"moved_to\":{\"dimension\":\"minecraft:the_nether\",\"x\":5,\"y\":70,\"z\":-3}"), body)
+        assertTrue(pushes.none { it.contains("\"missing\"") }, "the box went missing on the way: $pushes")
+    }
+
+    @Test
+    fun `once the move is accepted the box is read at its new position, and the move is not resent`() {
+        pushBody = """{"accepted":1,"rejected":0,"projects_recomputed":1,"moves_refused":[]}"""
+        val service = placedInTheNether()
+        service.tickUntil("the move") { pushes.any { it.contains("\"moved_to\"") } }
+        service.tickUntil("the move to be accepted") { groupsRead.isNotEmpty() && service.status().lastPushContainers > 0 }
+
+        // Webapp's tag list has not been re-pulled yet; the reporter must not fall back to the old spot.
+        val movesBefore = pushes.count { it.contains("\"moved_to\"") }
+        groupsRead.clear()
+        clock = clock.plus(Duration.ofSeconds(31))
+        val before = pushes.size
+        service.tickUntil("the next pass and push") { groupsRead.isNotEmpty() && pushes.size > before }
+
+        assertEquals(movesBefore, pushes.count { it.contains("\"moved_to\"") }, "the move was resent: $pushes")
+        assertTrue(pushes.none { it.contains("\"missing\"") }, "the old position was read again: $pushes")
+    }
+
+    @Test
+    fun `a refused move is not resent, and the box reads missing as the webapp wrote it`() {
+        pushBody = """{"accepted":1,"rejected":0,"projects_recomputed":1,"moves_refused":[1]}"""
+        val service = placedInTheNether()
+        service.tickUntil("the refusal") { service.status().lastError?.contains("refused to move") == true }
+
+        val movesBefore = pushes.count { it.contains("\"moved_to\"") }
+        clock = clock.plus(Duration.ofSeconds(31))
+        val before = pushes.size
+        service.tickUntil("the next push") { pushes.size > before }
+
+        assertEquals(movesBefore, pushes.count { it.contains("\"moved_to\"") }, "the refused move was resent: $pushes")
+        assertTrue(pushes.drop(before).none { it.contains("\"ok\"") }, "the box was claimed at its old tag: $pushes")
+    }
+
+    @Test
+    fun `a box picked up again before its move landed is carried, not moved`() {
+        pushStatus = 500
+        val service = placedInTheNether()
+        service.tickUntil("the move") { pushes.any { it.contains("\"moved_to\"") } }
+
+        readingsAt.clear()
+        sighting = Sighting(setOf(even.uuid), mapOf(1L to CarriedBox(1, even, mapOf("minecraft:iron_ingot" to 9L))))
+        pushStatus = 200
+        clock = clock.plus(Duration.ofSeconds(31))
+        val before = pushes.size
+        service.tickUntil("the carried report") { pushes.drop(before).any { it.contains("\"count\":9") } }
+
+        val body = pushes.drop(before).first { it.contains("\"count\":9") }
+        assertTrue(body.contains("\"in_transit\""), body)
+        assertTrue(!body.contains("\"moved_to\""), body)
+    }
+
+    @Test
+    fun `a box put back at its own position needs no move`() {
+        val service = placedInTheNether()
+        service.boxPlaced(1, Placement("minecraft:overworld", 1, 64, 0))
+        readings[1] = ok(1, "minecraft:iron_ingot" to 12L)
+        service.tickUntil("the ok report") { pushes.any { it.contains("\"ok\"") } }
+
+        assertTrue(pushes.none { it.contains("\"moved_to\"") }, "a box at home asked to move: $pushes")
+    }
+
+    @Test
+    fun `only a shulker box's tag follows a placement`() {
+        tagsBody = tagsResponse(tag(1, kind = ContainerKind.CHEST))
+        readings[1] = ok(1, "minecraft:iron_ingot" to 3L)
+        val service = service()
+        service.tickUntil("the tag list") { groupsRead.isNotEmpty() }
+        service.boxPlaced(1, nether)
+        clock = clock.plus(Duration.ofSeconds(31))
+        service.tickUntil("a push") { pushes.any { it.contains("\"ok\"") } }
+
+        assertTrue(pushes.none { it.contains("\"moved_to\"") })
     }
 
     @Test

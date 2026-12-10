@@ -68,6 +68,12 @@ object CarriedShulkers {
     }
 }
 
+/**
+ * Where a stamped shulker box was set down, when that is not its tag's position (MCO-630). The
+ * reporter reads the box here and asks the webapp to move the tag, until the move is confirmed.
+ */
+data class Placement(val dimension: String, val x: Int, val y: Int, val z: Int)
+
 /** A player carrying a tagged shulker box. [name] is for people looking for it; [uuid] is identity. */
 data class Carrier(val uuid: String, val name: String)
 

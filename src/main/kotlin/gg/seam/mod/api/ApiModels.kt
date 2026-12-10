@@ -275,6 +275,19 @@ data class ReportedContainerDto(
     @SerialName("seen_at") val seenAt: String,
     @SerialName("items") val items: List<ReportedItemDto> = emptyList(),
     @SerialName("carried_by") val carriedBy: CarrierDto? = null,
+    @SerialName("moved_to") val movedTo: PositionDto? = null,
+)
+
+/**
+ * Where a tagged shulker box was set down and read, when that is not its tagged position
+ * (MCO-630). Sent only with `ok`; the webapp moves the tag there unless another tag holds it.
+ */
+@Serializable
+data class PositionDto(
+    @SerialName("dimension") val dimension: String,
+    @SerialName("x") val x: Int,
+    @SerialName("y") val y: Int,
+    @SerialName("z") val z: Int,
 )
 
 /**
@@ -311,6 +324,11 @@ data class ReporterContentsResponse(
     /** Named containers the server would not accept — not this world's. Worth logging. */
     @SerialName("rejected") val rejected: Int = 0,
     @SerialName("projects_recomputed") val projectsRecomputed: Int = 0,
+    /**
+     * Tags whose `moved_to` was refused — another tag holds the position, or the tag is not a
+     * shulker box's. The webapp wrote them as `missing`.
+     */
+    @SerialName("moves_refused") val movesRefused: List<Long> = emptyList(),
 )
 
 // ── The HUD's count poll (MCO-532) ─────────────────────────────────────────────
