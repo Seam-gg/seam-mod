@@ -2,6 +2,7 @@ package gg.seam.mod.storage
 
 import gg.seam.mod.api.SeamApiClient
 import net.minecraft.server.MinecraftServer
+import net.minecraft.util.math.BlockPos
 import org.slf4j.Logger
 
 /**
@@ -56,5 +57,14 @@ object Reporter {
     /** Called every server tick, on the server thread. No-op while the reporter is off. */
     fun tick(server: MinecraftServer) {
         service?.tick(server)
+    }
+
+    /** The tagged shulker box at a position, or null — including while the reporter is off. */
+    fun taggedShulkerAt(dimension: String, pos: BlockPos): Long? =
+        service?.taggedShulkerAt(dimension, pos)
+
+    /** A stamped box may have been set down; a no-op while the reporter is off. */
+    fun checkPlacement(tagId: Long, at: Placement) {
+        service?.checkPlacement(tagId, at)
     }
 }
