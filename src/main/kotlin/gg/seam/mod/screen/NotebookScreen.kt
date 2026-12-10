@@ -1,6 +1,6 @@
 package gg.seam.mod.screen
 
-import gg.seam.mod.api.CARRIED_IN_ENDER_CHEST
+import gg.seam.mod.api.LOCATION_ENDER_CHEST
 import gg.seam.mod.api.ContainerTagDto
 import gg.seam.mod.api.ProjectDto
 import gg.seam.mod.api.ResourceDto
@@ -565,12 +565,14 @@ class NotebookScreen(private var projectIndex: Int = 0) : Screen(Text.literal("S
     private fun drawContainer(context: DrawContext, container: ContainerTagDto, y: Int) {
         val (state, colour) = when (container.state) {
             "ok" -> "seen ${container.lastSeenAt.shortTime()}" to SeamPalette.MUTED
-            "missing" -> "gone" to SeamPalette.RED
+            // Only a shulker box is ever missing: any other container that is gone loses its tag
+            // and drops off this list (MCO-873).
+            "missing" -> "missing" to SeamPalette.RED
             // Not a warning: the stock still counts. The name is for whoever is looking for it, and
             // an ender chest is said as one: the player has to fetch it, not hand it over (MCO-628).
-            "in_transit" -> when (container.carriedIn) {
-                CARRIED_IN_ENDER_CHEST -> "in ${container.carriedBy?.name?.let { "$it's" } ?: "an"} ender chest"
-                else -> "with ${container.carriedBy?.name ?: "a player"}"
+            "in_transit" -> when (container.location?.kind) {
+                LOCATION_ENDER_CHEST -> "in ${container.location.player?.name?.let { "$it's" } ?: "an"} ender chest"
+                else -> "with ${container.location?.player?.name ?: "a player"}"
             } to SeamPalette.MUTED
             else -> "never read" to SeamPalette.LAPIS
         }

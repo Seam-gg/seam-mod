@@ -1,9 +1,11 @@
 package gg.seam.mod.storage
 
 import gg.seam.mod.api.ApiResult
-import gg.seam.mod.api.CARRIED_IN_ENDER_CHEST
 import gg.seam.mod.api.CarrierDto
-import gg.seam.mod.api.PositionDto
+import gg.seam.mod.api.LOCATION_CARRIED
+import gg.seam.mod.api.LOCATION_ENDER_CHEST
+import gg.seam.mod.api.LOCATION_PLACED
+import gg.seam.mod.api.LocationDto
 import gg.seam.mod.api.describe
 import gg.seam.mod.api.ReportedContainerDto
 import gg.seam.mod.api.ReportedItemDto
@@ -72,7 +74,7 @@ class ReporterService(
     /**
      * Tagged shulker boxes set down somewhere new, whose move the webapp has not confirmed yet
      * (MCO-630). While a box is here the sweep reads it at the new position, and its reading carries
-     * `moved_to` until the push that sends it is accepted — or refused, which drops it.
+     * that location until the push that sends it is accepted.
      */
     private val placements = mutableMapOf<Long, Placement>()
 
@@ -81,6 +83,9 @@ class ReporterService(
 
     /** Tags split into physical inventories — see [ContainerSweep.groupsOf]. A pass walks these. */
     private var groups: List<List<TaggedContainer>> = emptyList()
+
+    /** Every tag id in [tags], kept with [groups]: a stamp with any other id is a dead tag's. */
+    private var liveTagIds: Set<Long> = emptySet()
 
     /** How far into [groups] the current pass has got. */
     private var groupCursor = 0
@@ -122,7 +127,7 @@ class ReporterService(
             if (ShulkerStamp.stampAt(server, at) == tagId) boxPlaced(tagId, at)
         }
         tick(
-            read = { group, wanted -> ContainerSweep.readGroup(server, group, wanted) },
+            read = { group, wanted -> ContainerSweep.readGroup(server, group, wanted, liveTagIds) },
             carried = { ShulkerStamp.scan(server) },
         )
     }
@@ -220,12 +225,15 @@ class ReporterService(
                                 x = it.x, y = it.y, z = it.z,
                                 groupKey = it.groupKey,
                                 kind = it.kind,
+                                stamped = it.stamped,
                             )
                         },
                         result.value.itemsOfInterest.associate { it.projectId to it.itemIds.toSet() },
                         result.value.containers.mapNotNull { tag ->
-                            val by = tag.carriedBy
-                            if (tag.state != ContainerSweep.STATE_IN_TRANSIT || by == null) null
+                            val by = tag.location?.player
+                            val onPlayer = tag.location?.kind == LOCATION_CARRIED ||
+                                tag.location?.kind == LOCATION_ENDER_CHEST
+                            if (tag.state != ContainerSweep.STATE_IN_TRANSIT || !onPlayer || by == null) null
                             else tag.id to Carrier(by.uuid, by.name)
                         }.toMap(),
                     )
@@ -268,6 +276,12 @@ class ReporterService(
         val live = pulled.map { it.id }.toSet()
         lastPushed.keys.retainAll(live)
         pending.keys.retainAll(live)
+        // A re-tag clears the webapp's stamp (MCO-873). A container this reporter already stamped
+        // reads the same as before, so the diff would never send `stamped` again; forgetting the
+        // confirmed reading makes the next pass send it.
+        for (tag in pulled) {
+            if (!tag.stamped && lastPushed[tag.id]?.stamped == true) lastPushed.remove(tag.id)
+        }
 
         // A tagged project with nothing to measure reports nothing, by design — but from the
         // outside that is indistinguishable from a broken sweep, so it is worth one line. Only
@@ -292,6 +306,7 @@ class ReporterService(
 
     private fun regroup() {
         groups = ContainerSweep.groupsOf(effectiveTags())
+        liveTagIds = tags.mapTo(HashSet()) { it.id }
         if (groupCursor > groups.size) groupCursor = groups.size
     }
 
@@ -385,6 +400,7 @@ class ReporterService(
         pushDue = false
 
         val changed = pending.filterTo(mutableMapOf()) { (id, reading) -> lastPushed[id] != reading }
+        val boxes = tags.filter { it.kind == ContainerKind.SHULKER_BOX }.associateBy { it.id }
         val body = ReporterContentsRequest(
             worldId = config.seamWorldId,
             sweptAt = instant.toString(),
@@ -395,9 +411,8 @@ class ReporterService(
                     state = reading.state,
                     seenAt = instant.toString(),
                     items = reading.counts.map { ReportedItemDto(it.key, it.value) },
-                    carriedBy = reading.carrier?.let { CarrierDto(it.uuid, it.name) },
-                    carriedIn = if (reading.inEnderChest) CARRIED_IN_ENDER_CHEST else null,
-                    movedTo = reading.movedTo?.let { PositionDto(it.dimension, it.x, it.y, it.z) },
+                    location = locationOf(reading, boxes[id]),
+                    stamped = reading.stamped,
                 )
             },
         )
@@ -422,7 +437,7 @@ class ReporterService(
                         lastPushAt = instant
                         lastPushContainers = changed.size
                         lastError = null
-                        settleMoves(changed, result.value.movesRefused.toSet())
+                        settle(changed)
                         if (result.value.rejected > 0) {
                             fail(
                                 "The webapp rejected ${result.value.rejected} container(s)",
@@ -439,35 +454,58 @@ class ReporterService(
     }
 
     /**
-     * What an accepted push means for the moves it carried. A move the webapp made is now the
-     * tag's position, so this reporter adopts it rather than waiting a minute for the next pull —
-     * otherwise the next pass reads the old position and undoes it. A refused one was written as
-     * `missing`, and the box is not followed any further until it is set down somewhere else.
+     * Where a reading says a tagged shulker box is, for the push (MCO-873). Every box reading that
+     * knows sends it, not only a move, so the webapp's copy is where a restarted reporter starts
+     * looking. On a player for `in_transit`; set down for `ok`, at its new place or its tag's
+     * position. `missing` and `unreadable` say nothing, and the webapp keeps where it was last seen.
+     * Anything but a box is always at its own position, and sends nothing.
      */
-    private fun settleMoves(pushed: Map<Long, ContainerSweep.Reading>, refused: Set<Long>) {
-        var moved = false
+    private fun locationOf(reading: ContainerSweep.Reading, box: TaggedContainer?): LocationDto? {
+        if (box == null) return null
+        val carrier = reading.carrier
+        if (carrier != null) {
+            val kind = if (reading.inEnderChest) LOCATION_ENDER_CHEST else LOCATION_CARRIED
+            return LocationDto(kind = kind, player = CarrierDto(carrier.uuid, carrier.name))
+        }
+        if (reading.state != ContainerSweep.STATE_OK) return null
+        val at = reading.movedTo ?: Placement(box.dimension, box.x, box.y, box.z)
+        return LocationDto(LOCATION_PLACED, at.dimension, at.x, at.y, at.z)
+    }
+
+    /**
+     * What an accepted push means for the tags it named. The webapp does not refuse a move, so a
+     * move is now the tag's position, and this reporter adopts it rather than waiting a minute for
+     * the next pull. Otherwise the next pass would read the old position and undo it. A container
+     * reported `gone` has no tag any more, so it is not read again. A container now stamped is
+     * known to be, so one without the stamp is another.
+     */
+    private fun settle(pushed: Map<Long, ContainerSweep.Reading>) {
+        var regroup = false
+        val removed = mutableSetOf<Long>()
         for ((id, reading) in pushed) {
+            if (reading.state == ContainerSweep.STATE_GONE) {
+                removed += id
+                continue
+            }
+            if (reading.stamped) tags = tags.map { if (it.id == id && !it.stamped) it.copy(stamped = true) else it }
             val to = reading.movedTo ?: continue
             if (placements[id] == to) placements.remove(id)
-            if (id in refused) {
-                // What the webapp wrote. A newer reading (picked up again since) stays pending.
-                val missing = ContainerSweep.Reading(id, ContainerSweep.STATE_MISSING, emptyMap())
-                lastPushed[id] = missing
-                if (pending[id] == reading) pending[id] = missing
-                fail(
-                    "The webapp refused to move shulker box $id",
-                    "${to.dimension} ${to.x},${to.y},${to.z} is another tag's, or the tag is not a shulker box's",
-                )
-            } else {
-                tags = tags.map { if (it.id == id) it.movedTo(to) else it }
-                // The confirmed reading, minus the move it no longer needs to ask for.
-                val settled = reading.copy(movedTo = null)
-                lastPushed[id] = settled
-                if (pending[id] == reading) pending[id] = settled
-            }
-            moved = true
+            tags = tags.map { if (it.id == id) it.movedTo(to) else it }
+            // The confirmed reading, minus the move it no longer needs to ask for.
+            val settled = reading.copy(movedTo = null)
+            lastPushed[id] = settled
+            if (pending[id] == reading) pending[id] = settled
+            regroup = true
         }
-        if (moved) regroup()
+        if (removed.isNotEmpty()) {
+            log.info("Seam reporter: {} tagged container(s) are gone, and the webapp removed their tags", removed.size)
+            tags = tags.filterNot { it.id in removed }
+            placements.keys.removeAll(removed)
+            pending.keys.removeAll(removed)
+            lastPushed.keys.removeAll(removed)
+            regroup = true
+        }
+        if (regroup) regroup()
     }
 
     /** One place for "it did not work", so `/seam status` can show the same thing the log said. */
