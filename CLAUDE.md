@@ -11,7 +11,7 @@ resource tracking with the Seam webapp (`mc-org`, at `app.seam.gg`).
 - **Loader:** Fabric · **Minecraft:** `1.21.11` · **Language:** Kotlin via fabric-language-kotlin.
 - **Names:** display name **Seam Notebook**, mod id **`seam_notebook`**, Modrinth slug
   **`seam-notebook`**. Not plain `seam` — an unrelated horror mod already owns that Modrinth slug,
-  and a shared mod id is a hard load failure for anyone running both. The Linear *project* is still
+  and a shared mod id is a hard load failure for anyone running both. The *project* in Bas is still
   called "Seam Companion Mod"; that's internal, like `mc-org` itself.
 - **Client + server, one jar.** `environment: "*"`, with a `client` entrypoint
   (`gg.seam.mod.SeamClient`) and a `main` entrypoint (`gg.seam.mod.SeamServer`). Shipped as `0.3.0` —
@@ -233,7 +233,7 @@ models cannot.
   `gradle.properties` is hand-edited** — `build.gradle.kts` appends `minecraft_version`. Read the
   composed value with `./gradlew -q printVersion`; never hardcode it anywhere.
 - A release is an **annotated** tag `v<version>`, and **the tag message is the changelog** — it is
-  published verbatim to the Modrinth version page. Player-facing prose only; no Linear IDs or class
+  published verbatim to the Modrinth version page. Player-facing prose only; no issue keys or class
   names. Use the **`/release` skill** (`.claude/skills/release/`) rather than tagging by hand.
 - CI (`.github/workflows/ci.yml`) runs on every push to `main` and every PR.
   `release.yml` fires on `v*` tags, asserts tag == composed version, and gates the Modrinth upload
@@ -244,6 +244,6 @@ models cannot.
 ## Workspace rules
 
 Commits are independent per repo. The `mc-org` worktree-first / DB-isolation rules do **not** apply
-here — normal branches. Issues live in the Linear **Mcorg** team, across two projects: **Seam
+here — normal branches. Issues live in Bas (`https://bas.evengultvedt.no`), area **`MCO`**, across two projects: **Seam
 Companion Mod** (the mod's own roadmap) and **Shared Storage** (the tagged-container count, which
 spans mc-org and both halves of this mod). Do not create GitHub issues.
