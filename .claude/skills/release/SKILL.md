@@ -92,7 +92,7 @@ Rules:
   section with nothing in it.
 - Every bullet describes something a player can observe. Say what is different for them, not what
   moved in the code.
-- No Linear IDs, no file or class names, no commit hashes, no "refactored X", no test-only changes.
+- No issue keys, no file or class names, no commit hashes, no "refactored X", no test-only changes.
 - If a release genuinely contains nothing player-visible, say so in one line rather than padding it.
 - Lead each section with the change a player is most likely to care about.
 
